@@ -12,6 +12,54 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+import {
+  summarizeAccountUsage,
+  type ModelPickerUsageWindow,
+  type UsageTone,
+} from "./modelPickerUsage";
+
+function usageBarFillClassName(tone: UsageTone): string {
+  switch (tone) {
+    case "depleted":
+      return "bg-destructive";
+    case "low":
+      return "bg-amber-500";
+    case "ok":
+      return "bg-emerald-500";
+  }
+}
+
+function usageTextClassName(tone: UsageTone): string {
+  switch (tone) {
+    case "depleted":
+      return "text-destructive";
+    case "low":
+      return "text-amber-500";
+    case "ok":
+      return "text-foreground";
+  }
+}
+
+function SidebarUsageMicroBar({ window }: { readonly window: ModelPickerUsageWindow }) {
+  return (
+    <span
+      className={cn(
+        "relative block h-0.5 w-full overflow-hidden rounded-full",
+        window.tone === "depleted" ? "bg-destructive/30" : "bg-foreground/15",
+      )}
+    >
+      {window.remainingPercent > 0 ? (
+        <span
+          className={cn(
+            "absolute inset-y-0 left-0 rounded-full",
+            usageBarFillClassName(window.tone),
+          )}
+          style={{ width: `${window.remainingPercent}%` }}
+        />
+      ) : null}
+    </span>
+  );
+}
 
 function describeUnavailableInstance(
   entry: ProviderInstanceEntry,
@@ -55,6 +103,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   badgeText: string | undefined;
   selected: boolean;
   hovered: boolean;
+  now: number;
   disabledInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   selectableUnavailableInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   getDisabledInstanceTooltip: ((entry: ProviderInstanceEntry) => string) | undefined;
@@ -68,6 +117,14 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
     props.selectableUnavailableInstanceIds?.has(props.entry.instanceId) ?? false;
   const isDisabled = (isUnavailable && !unavailableSelectionIsReachable) || isContextDisabled;
   const showInstanceBadge = shouldShowInstanceBadge(props.entry, props.instanceEntries);
+  const usage = !isUnavailable
+    ? summarizeAccountUsage(props.entry.snapshot, props.now, props.messageResolver)
+    : null;
+  const microBarWindows = usage
+    ? usage.session && usage.weekly
+      ? [usage.session, usage.weekly]
+      : [usage.primary]
+    : [];
   const tooltip = isUnavailable
     ? describeUnavailableInstance(props.entry, props.messageResolver)
     : isContextDisabled
@@ -118,6 +175,17 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
               : "color-mix(in oklab, var(--muted) 30%, transparent)"
         }
       />
+      {microBarWindows.length > 0 ? (
+        <span
+          aria-hidden="true"
+          data-model-picker-sidebar-usage="true"
+          className="pointer-events-none absolute inset-x-1.5 bottom-0.5 z-40 flex flex-col gap-px"
+        >
+          {microBarWindows.map((window) => (
+            <SidebarUsageMicroBar key={window.id} window={window} />
+          ))}
+        </span>
+      ) : null}
     </Toolbar.Button>
   );
 
@@ -132,7 +200,28 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
           sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
           align="center"
         >
-          {tooltip}
+          {usage ? (
+            <div className="flex min-w-40 flex-col gap-1">
+              <div className="font-medium text-foreground">{tooltip}</div>
+              <div className="flex flex-col gap-0.5 text-2xs tabular-nums">
+                {usage.windows.map((window) => (
+                  <div key={window.id} className="flex items-center justify-between gap-3">
+                    <span className="truncate text-muted-foreground">{window.label}</span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className={cn("font-medium", usageTextClassName(window.tone))}>
+                        {window.remainingPercent}%
+                      </span>
+                      {window.resetsInShort ? (
+                        <span className="text-muted-foreground">{window.resetsInShort}</span>
+                      ) : null}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            tooltip
+          )}
         </TooltipPopup>
       </Tooltip>
     </div>
@@ -146,6 +235,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   /** Resolved over the picker's full instance list, so the rail matches the rows and trigger. */
   badgeTextByInstanceId: ReadonlyMap<ProviderInstanceId, string>;
+  now?: number;
   showFavorites?: boolean;
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
@@ -155,6 +245,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 }) {
   const m = useMessages();
   const showFavorites = props.showFavorites ?? true;
+  const [defaultNow] = useState(() => Date.now());
+  const now = props.now ?? defaultNow;
   const [hoveredInstanceId, setHoveredInstanceId] = useState<ProviderInstanceId | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement>(null);
   const [selectedIndicatorTop, setSelectedIndicatorTop] = useState<number | null>(null);
@@ -241,6 +333,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               badgeText={props.badgeTextByInstanceId.get(entry.instanceId)}
               selected={props.selectedInstanceId === entry.instanceId}
               hovered={hoveredInstanceId === entry.instanceId}
+              now={now}
               disabledInstanceIds={props.disabledInstanceIds}
               selectableUnavailableInstanceIds={props.selectableUnavailableInstanceIds}
               getDisabledInstanceTooltip={props.getDisabledInstanceTooltip}

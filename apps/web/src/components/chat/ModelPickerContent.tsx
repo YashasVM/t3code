@@ -66,8 +66,15 @@ import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
+import {
+  summarizeAccountUsage,
+  summarizeModelUsage,
+  type ModelPickerUsageSummary,
+  type UsageTone,
+} from "./modelPickerUsage";
 import {
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
@@ -333,6 +340,90 @@ function ModelPickerList({
   );
 }
 
+function accountUsageBarFillClassName(tone: UsageTone): string {
+  switch (tone) {
+    case "depleted":
+      return "bg-destructive";
+    case "low":
+      return "bg-amber-500";
+    case "ok":
+      return "bg-emerald-500";
+  }
+}
+
+function accountUsageTextClassName(tone: UsageTone): string {
+  switch (tone) {
+    case "depleted":
+      return "text-destructive";
+    case "low":
+      return "text-amber-500";
+    case "ok":
+      return "text-foreground";
+  }
+}
+
+function ModelPickerAccountUsageBar({
+  displayName,
+  usage,
+}: {
+  readonly displayName: string;
+  readonly usage: ModelPickerUsageSummary;
+}) {
+  return (
+    <div
+      data-model-picker-account-usage="true"
+      className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border/70 bg-muted/25 px-2.5 py-1.5 text-2xs tabular-nums"
+    >
+      <span className="truncate font-medium text-muted-foreground">{displayName}</span>
+      <div className="ms-auto flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        {usage.windows.map((window) => {
+          const tooltipText = window.resetsInFull
+            ? `${window.label}: ${window.remainingPercent}% left · ${window.resetsInFull}`
+            : `${window.label}: ${window.remainingPercent}% left`;
+          return (
+            <SharedTooltipTrigger
+              key={window.id}
+              render={
+                <span
+                  data-model-picker-usage-window={window.id}
+                  className="inline-flex items-center gap-1.5"
+                />
+              }
+              label={tooltipText}
+              align="center"
+            >
+              <span className="text-muted-foreground">{window.shortLabel}</span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "relative inline-block h-1 w-7 overflow-hidden rounded-full",
+                  window.tone === "depleted" ? "bg-destructive/25" : "bg-foreground/15",
+                )}
+              >
+                {window.remainingPercent > 0 ? (
+                  <span
+                    className={cn(
+                      "absolute inset-y-0 left-0 rounded-full",
+                      accountUsageBarFillClassName(window.tone),
+                    )}
+                    style={{ width: `${window.remainingPercent}%` }}
+                  />
+                ) : null}
+              </span>
+              <span className={cn("font-medium", accountUsageTextClassName(window.tone))}>
+                {window.remainingPercent}%
+              </span>
+              {window.resetsInShort ? (
+                <span className="text-muted-foreground">{window.resetsInShort}</span>
+              ) : null}
+            </SharedTooltipTrigger>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // Capture gives picker shortcuts priority over the composer.
 function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => void }) {
   const view = useOwnerWindow();
@@ -391,6 +482,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps usage reset countdown timers live while the picker is open
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
@@ -815,6 +912,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+  const selectedAccountUsage =
+    !isSearching && selectedEntry
+      ? summarizeAccountUsage(selectedEntry.snapshot, now, messages)
+      : null;
+  const hasAnyUsageLimits = instanceEntries.some(
+    (entry) => summarizeAccountUsage(entry.snapshot, now, messages) !== null,
+  );
+  const modelUsageByKey = new Map(
+    visibleModels.flatMap((model) => {
+      const entry = entryByInstanceId.get(model.instanceId);
+      const summary = summarizeModelUsage(entry?.snapshot, model.slug, now, messages);
+      return summary ? [[modelPickerModelKey(model.instanceId, model.slug), summary] as const] : [];
+    }),
+  );
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -910,6 +1021,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     badgeTextByInstanceId,
     favoritesSet,
     modelJumpLabelByKey,
+    modelUsageByKey,
+    now,
     activeModelKey,
     selectedModelKeySet,
   };
@@ -977,7 +1090,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
+          "relative flex w-screen flex-row overflow-hidden",
+          hasAnyUsageLimits ? "max-w-108" : "max-w-90",
           props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
@@ -999,6 +1113,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
             badgeTextByInstanceId={badgeTextByInstanceId}
+            now={now}
             showFavorites
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
             {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
@@ -1156,6 +1271,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
+            {selectedEntry && selectedAccountUsage ? (
+              <ModelPickerAccountUsageBar
+                displayName={selectedEntry.displayName}
+                usage={selectedAccountUsage}
+              />
+            ) : null}
+
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
@@ -1255,6 +1377,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     unavailable={model.isUnavailable === true}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
+                    usageSummary={modelUsageByKey.get(modelKey) ?? null}
                     onToggleFavorite={toggleFavorite}
                   />
                 );

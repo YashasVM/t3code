@@ -11,6 +11,92 @@ import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { ModelPickerUsageSummary, UsageTone } from "./modelPickerUsage";
+
+function usageToneTextClassName(tone: UsageTone): string {
+  switch (tone) {
+    case "depleted":
+      return "text-destructive";
+    case "low":
+      return "text-amber-500";
+    case "ok":
+      return "text-muted-foreground";
+  }
+}
+
+function ModelRowUsageBadge({
+  providerDisplayName,
+  usage,
+}: {
+  readonly providerDisplayName: string;
+  readonly usage: ModelPickerUsageSummary;
+}) {
+  const { session, weekly, primary, windows } = usage;
+  const compactTimer =
+    (session?.tone === "depleted" || session?.tone === "low" ? session.resetsInShort : null) ??
+    (weekly?.tone === "depleted" || weekly?.tone === "low" ? weekly.resetsInShort : null) ??
+    session?.resetsInShort ??
+    weekly?.resetsInShort ??
+    primary.resetsInShort;
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          data-model-picker-row-usage="true"
+          className="inline-flex shrink-0 items-center gap-1 rounded bg-background/70 px-1 py-0.5 text-3xs leading-none tabular-nums"
+        />
+      }
+      label={
+        <div className="flex min-w-44 flex-col gap-1">
+          <div className="font-medium text-foreground">{providerDisplayName}</div>
+          <div className="flex flex-col gap-0.5 text-2xs tabular-nums">
+            {windows.map((window) => (
+              <div key={window.id} className="flex items-center justify-between gap-3">
+                <span className="truncate text-muted-foreground">{window.label}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "font-medium",
+                      window.tone === "ok"
+                        ? "text-foreground"
+                        : usageToneTextClassName(window.tone),
+                    )}
+                  >
+                    {window.remainingPercent}%
+                  </span>
+                  {window.resetsInShort ? (
+                    <span className="text-muted-foreground">{window.resetsInShort}</span>
+                  ) : null}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      }
+      align="center"
+    >
+      {session && weekly ? (
+        <>
+          <span className={cn("font-medium", usageToneTextClassName(session.tone))}>
+            {session.shortLabel} {session.remainingPercent}%
+          </span>
+          <span aria-hidden="true" className="text-muted-foreground/50">
+            ·
+          </span>
+          <span className={cn("font-medium", usageToneTextClassName(weekly.tone))}>
+            {weekly.shortLabel} {weekly.remainingPercent}%
+          </span>
+        </>
+      ) : (
+        <span className={cn("font-medium", usageToneTextClassName(primary.tone))}>
+          {primary.shortLabel} {primary.remainingPercent}%
+        </span>
+      )}
+      {compactTimer ? <span className="text-muted-foreground/80">{compactTimer}</span> : null}
+    </SharedTooltipTrigger>
+  );
+}
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -34,6 +120,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   unavailable?: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
+  usageSummary?: ModelPickerUsageSummary | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
@@ -105,6 +192,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {props.usageSummary ? (
+          <ModelRowUsageBadge
+            providerDisplayName={props.providerDisplayName}
+            usage={props.usageSummary}
+          />
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button
